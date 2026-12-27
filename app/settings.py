@@ -1,1 +1,4 @@
-PAYMENT_API_KEY = "PbmoSHgmyL8NTPZn5Kjv9s2YvWrgyUaK"
+import os
+
+
+PAYMENT_API_KEY = os.environ["PAYMENT_API_KEY"]
