@@ -1,0 +1,122 @@
+name: CI - Security
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 4 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-security-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  SEMGREP_IMAGE: semgrep/semgrep:1.190.0@sha256:7addb2e70ff1a67e571b3b5ace219c6148b3cb0ba533008a6e1cf5d6ef164402
+  GITLEAKS_IMAGE: zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+  ZIZMOR_IMAGE: ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516
+  # Set only on pull requests, where just the new changes are checked.
+  BASE_SHA: ${{ github.event.pull_request.base.sha }}
+  HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+  # Pull requests from forks get a read-only token and cannot upload results.
+  CAN_UPLOAD: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+
+jobs:
+  semgrep:
+    name: Semgrep
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write # upload results to the Security tab
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan the code
+        run: |
+          set -euo pipefail
+          args=(--config .semgrep/rules.yml --config p/security-audit)
+          if [[ -n "$BASE_SHA" ]]; then
+            args+=(--baseline-commit "$BASE_SHA")
+          fi
+          docker run --rm -v "$PWD:/src" -w /src \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
+            "$SEMGREP_IMAGE" semgrep scan --metrics=off "${args[@]}" \
+            --text --sarif-output=semgrep.sarif
+      - name: Upload to the Security tab
+        if: env.CAN_UPLOAD == 'true'
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep
+      - name: Report
+        run: bash .github/scripts/report.sh Semgrep semgrep.sarif
+
+  gitleaks:
+    name: gitleaks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write # upload results to the Security tab
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan the commits
+        run: |
+          set -euo pipefail
+          # Without a range, gitleaks reads every branch, not just this one.
+          range=HEAD
+          if [[ -n "$BASE_SHA" ]]; then
+            range="$BASE_SHA..$HEAD_SHA"
+          fi
+          docker run --rm -v "$PWD:/src" -w /src \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
+            "$GITLEAKS_IMAGE" git . --log-opts="$range" --redact --verbose --no-banner --exit-code 0 \
+            --report-format sarif --report-path gitleaks.sarif
+      - name: Upload to the Security tab
+        if: env.CAN_UPLOAD == 'true'
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: gitleaks.sarif
+          category: gitleaks
+      - name: Report
+        run: bash .github/scripts/report.sh gitleaks gitleaks.sarif
+
+  zizmor:
+    name: zizmor
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write # upload results to the Security tab
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Scan the workflows
+        run: |
+          set -euo pipefail
+          scan() {
+            docker run --rm -v "$PWD:/src:ro" -w /src "$ZIZMOR_IMAGE" \
+              --offline --no-progress --no-exit-codes --min-severity medium "$@" .github
+          }
+          scan --format plain
+          scan --format sarif > zizmor.sarif
+      - name: Upload to the Security tab
+        if: env.CAN_UPLOAD == 'true'
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: zizmor.sarif
+          category: zizmor
+      - name: Report
+        run: bash .github/scripts/report.sh zizmor zizmor.sarif

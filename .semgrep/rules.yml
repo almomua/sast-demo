@@ -1,0 +1,18 @@
+rules:
+  - id: route-fetches-caller-url
+    languages: [python]
+    severity: ERROR
+    message: >-
+      This route fetches a URL chosen by the caller, so the server can be sent
+      to internal addresses (SSRF). Check the host against an allowlist first.
+    metadata:
+      cwe: "CWE-918: Server-Side Request Forgery (SSRF)"
+    patterns:
+      - pattern-either:
+          - pattern-inside: |
+              @app.$V(...)
+              def $F(..., $U: str, ...): ...
+          - pattern-inside: |
+              @app.$V(...)
+              async def $F(..., $U: str, ...): ...
+      - pattern: requests.$M($U, ...)
