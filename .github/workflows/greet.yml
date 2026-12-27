@@ -1,0 +1,12 @@
+name: Greet
+
+# Planted problems for zizmor. Manual trigger only, so nobody outside can run it.
+on: workflow_dispatch
+
+jobs:
+  greet:
+    runs-on: ubuntu-latest
+    permissions: write-all
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo "PR title is ${{ github.event.pull_request.title }}"
