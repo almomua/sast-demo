@@ -15,3 +15,8 @@ def contact(message: str) -> dict[str, bool]:
         timeout=5,
     )
     return {"ok": True}
+
+
+@app.get("/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
