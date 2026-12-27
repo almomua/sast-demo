@@ -15,3 +15,8 @@ def contact(message: str) -> dict[str, bool]:
         timeout=5,
     )
     return {"ok": True}
+
+
+@app.get("/preview")
+def preview(url: str) -> dict[str, str]:
+    return {"html": requests.get(url, timeout=5).text}
